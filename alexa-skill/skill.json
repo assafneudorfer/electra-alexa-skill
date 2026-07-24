@@ -1,0 +1,54 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "isAvailableWorldwide": false,
+      "distributionCountries": ["US"],
+      "distributionMode": "PUBLIC",
+      "category": "SMART_HOME",
+      "testingInstructions": "Personal single-user skill. After account linking with Login with Amazon, say: 'Alexa, discover devices', then 'Alexa, turn on the bedroom AC'. The Electra token must be present in AWS SSM (/electra-alexa/token).",
+      "locales": {
+        "en-US": {
+          "name": "Electra AC",
+          "summary": "Control your Electra Smart air conditioners with Alexa.",
+          "description": "Control Electra Smart Wi-Fi air conditioners with your voice. Turn units on and off, set the target temperature, change the mode, and read the current room temperature. This is a personal Smart Home skill backed by your own AWS Lambda and Electra account.",
+          "examplePhrases": [
+            "Alexa, turn on the bedroom AC",
+            "Alexa, set the bedroom AC to 22 degrees",
+            "Alexa, what is the temperature of the bedroom AC"
+          ],
+          "keywords": ["air conditioner", "ac", "electra", "thermostat", "climate"]
+        }
+      }
+    },
+    "apis": {
+      "smartHome": {
+        "endpoint": {
+          "uri": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:electra-alexa-skill-ElectraAlexaFunction"
+        },
+        "regions": {
+          "NA": {
+            "endpoint": {
+              "uri": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:electra-alexa-skill-ElectraAlexaFunction"
+            }
+          }
+        },
+        "protocolVersion": "3"
+      }
+    },
+    "permissions": [],
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-US": {
+          "privacyPolicyUrl": "https://example.com/privacy",
+          "termsOfUseUrl": "https://example.com/terms"
+        }
+      }
+    }
+  }
+}

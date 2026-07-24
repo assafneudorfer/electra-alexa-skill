@@ -1,0 +1,11 @@
+{
+  "accountLinkingRequest": {
+    "type": "AUTH_CODE",
+    "authorizationUrl": "https://www.amazon.com/ap/oa",
+    "accessTokenUrl": "https://api.amazon.com/auth/o2/token",
+    "clientId": "REPLACE_WITH_LWA_CLIENT_ID",
+    "clientSecret": "REPLACE_WITH_LWA_CLIENT_SECRET",
+    "scopes": ["profile"],
+    "accessTokenScheme": "HTTP_BASIC"
+  }
+}

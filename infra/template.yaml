@@ -1,0 +1,108 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Personal Alexa Smart Home skill that controls Electra Smart air conditioners
+  via the electrasmart cloud client. Deploys a Lambda + IAM role + SSM devices
+  parameter. The imei/token SecureString parameters are pushed separately by the
+  token script (scripts/get_token.py --save-ssm) and are NOT created here.
+
+Parameters:
+  AlexaSkillId:
+    Type: String
+    Default: ""
+    Description: >
+      The Alexa Smart Home skill id (amzn1.ask.skill.xxxx). Optional. When set,
+      it restricts who can invoke the Lambda via the Alexa trigger
+      (EventSourceToken). Leave blank on the first deploy, then set it once the
+      skill exists and redeploy.
+
+Conditions:
+  HasSkillId: !Not [!Equals [!Ref AlexaSkillId, ""]]
+  NoSkillId: !Equals [!Ref AlexaSkillId, ""]
+
+Globals:
+  Function:
+    Timeout: 20
+    MemorySize: 256
+
+Resources:
+  ElectraAlexaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-ElectraAlexaFunction"
+      # CodeUri points at ../src, whose root holds the electra_alexa package and
+      # requirements.txt (electrasmart -> requests). SAM's standard python3.11
+      # builder pip-installs those deps alongside the package into the Lambda
+      # payload, so `electra_alexa.handler.lambda_handler` imports cleanly.
+      # (boto3 is provided by the Lambda runtime and is intentionally not listed.)
+      CodeUri: ../src
+      Handler: electra_alexa.handler.lambda_handler
+      Runtime: python3.11
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          ELECTRA_SSM_PREFIX: /electra-alexa
+      Policies:
+        - Statement:
+            - Sid: ElectraSsmParameters
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+                - ssm:GetParametersByPath
+                - ssm:PutParameter
+              Resource:
+                - !Sub "arn:aws:ssm:*:${AWS::AccountId}:parameter/electra-alexa/*"
+            - Sid: ElectraKmsDecryptForSsm
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+              # SSM SecureString params are encrypted with the account default
+              # aws/ssm KMS key. Scope the decrypt to that service via a
+              # condition rather than granting a wildcard key ARN.
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com"
+
+  # Allow the Alexa Smart Home service to invoke the Lambda. Two variants: one
+  # scoped to the skill id (EventSourceToken) when AlexaSkillId is provided, and
+  # an unscoped one otherwise so the first deploy works before the skill exists.
+  ElectraAlexaInvokePermissionWithSkill:
+    Type: AWS::Lambda::Permission
+    Condition: HasSkillId
+    Properties:
+      FunctionName: !Ref ElectraAlexaFunction
+      Action: lambda:InvokeFunction
+      Principal: alexa-connectedhome.amazon.com
+      EventSourceToken: !Ref AlexaSkillId
+
+  ElectraAlexaInvokePermissionOpen:
+    Type: AWS::Lambda::Permission
+    Condition: NoSkillId
+    Properties:
+      FunctionName: !Ref ElectraAlexaFunction
+      Action: lambda:InvokeFunction
+      Principal: alexa-connectedhome.amazon.com
+
+  # Device map (Electra ac_id -> {name, min_temp, max_temp}). Defaults to "{}",
+  # in which case the handler falls back to a live get_devices() lookup.
+  # imei/token are SecureString and are pushed by the token script, NOT here.
+  ElectraDevicesParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /electra-alexa/devices
+      Type: String
+      Value: "{}"
+      Description: JSON map of Electra ac_id to device metadata (name/min_temp/max_temp).
+
+Outputs:
+  FunctionArn:
+    Description: >
+      Lambda ARN. Paste this as the Default endpoint of the Alexa Smart Home
+      skill (Amazon Developer Console -> Smart Home -> Default endpoint).
+    Value: !GetAtt ElectraAlexaFunction.Arn
+  FunctionName:
+    Description: Lambda function name.
+    Value: !Ref ElectraAlexaFunction

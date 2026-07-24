@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# SAM build output / local secrets
+.aws-sam/
+samconfig.local.toml
+*.token
+
+# Contains real LWA client secret
+alexa-skill/account-linking.json
+
+# Local editor/tooling & generated artifacts
+.claude_session
+.skill_id
+.pytest_cache/
+.smoke*/
+.DS_Store
