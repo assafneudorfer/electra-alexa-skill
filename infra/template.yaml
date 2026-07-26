@@ -16,6 +16,15 @@ Parameters:
       (EventSourceToken). Leave blank on the first deploy, then set it once the
       skill exists and redeploy.
 
+  LogRetentionInDays:
+    Type: Number
+    Default: 14
+    Description: >
+      How long to keep the Lambda's CloudWatch logs. Without this the log group
+      would default to "never expire" and grow indefinitely.
+    AllowedValues:
+      [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
+
 Conditions:
   HasSkillId: !Not [!Equals [!Ref AlexaSkillId, ""]]
   NoSkillId: !Equals [!Ref AlexaSkillId, ""]
@@ -65,6 +74,17 @@ Resources:
               Condition:
                 StringEquals:
                   "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com"
+
+  # Lambda would create this log group implicitly on first invoke, but then it
+  # never expires and logs accumulate forever. Declaring it here pins a bounded
+  # retention. The name must match what Lambda uses: /aws/lambda/<FunctionName>.
+  ElectraAlexaLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-ElectraAlexaFunction"
+      RetentionInDays: !Ref LogRetentionInDays
 
   # Allow the Alexa Smart Home service to invoke the Lambda. Two variants: one
   # scoped to the skill id (EventSourceToken) when AlexaSkillId is provided, and

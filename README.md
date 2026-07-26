@@ -24,7 +24,11 @@ See `SPEC.md` for the full architecture (API envelope, handler contract, Alexa
 interface mapping).
 
 **Cost:** everything used here (Lambda, SSM standard parameters, CloudWatch
-logs) fits comfortably in the AWS free tier for personal voice-command volumes.
+logs) fits comfortably in the AWS free tier for personal voice-command volumes —
+in practice effectively $0/month. The stack deploys 5 resources: the Lambda, its
+IAM role, an Alexa invoke permission, the `/electra-alexa/devices` SSM parameter,
+and the Lambda's CloudWatch log group (retention capped at 14 days via the
+`LogRetentionInDays` parameter, so logs don't accumulate forever).
 
 ## Architecture
 
