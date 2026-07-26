@@ -120,16 +120,17 @@ tests/
 - Verify: discovery lists endpoints with correct capabilities; TurnOn calls
   `modify_oper`/`turn_off`; SetTargetTemperature maps value→SPT and returns a valid
   Alexa response envelope; ReportState returns context.properties.
-- Fable then runs a synthetic Discovery + ReportState directive against the **deployed**
-  Lambda to confirm wiring (will surface a graceful error until real token is in SSM).
+- After deploying, a synthetic Discovery + ReportState directive can be invoked against
+  the **deployed** Lambda to confirm wiring (it surfaces a graceful error until a real
+  token is in SSM).
 
-## 7. What Fable can do autonomously vs user-only
+## 7. Automatable vs. manual steps
 
-Autonomous (Fable): all code, SAM deploy of Lambda+role+SSM to the user's AWS
-(authenticated, us-east-1), unit tests, synthetic directive smoke test.
+Automatable: all code, SAM deploy of Lambda+role+SSM (authenticated AWS CLI,
+us-east-1), unit tests, synthetic directive smoke test.
 
-User-only (documented in handoff):
-1. Run `scripts/get_token.py <phone>` and type the SMS OTP (needs the user's phone).
+Manual (interactive by nature):
+1. Run `scripts/get_token.py <phone>` and type the SMS OTP (needs the registered phone).
 2. Push token/imei to SSM (script offers `--save-ssm`).
 3. Create the Smart Home skill in the Amazon Developer Console, set the Lambda ARN as the
    default endpoint, configure LWA account linking, and link the account on the Alexa app.

@@ -1,17 +1,30 @@
 # Electra → Alexa Smart Home Skill
 
 Control **Electra Smart** Wi-Fi air conditioners (the models that talk to
-`app.ecpiot.co.il`) with Alexa: "Alexa, turn on the bedroom AC", "Alexa, set the
-bedroom AC to 22".
+`app.ecpiot.co.il`) with Alexa:
 
-This is a **personal, single-user** Smart Home skill. It is built on the
-maintained [`electrasmart`](https://pypi.org/project/electrasmart/) PyPI library,
-which already implements the Electra cloud API and a clean SMS-OTP token flow —
-so there is **no reverse-engineering, no Android emulator, no mitmproxy**. Getting
+- "Alexa, turn on the bedroom AC"
+- "Alexa, set the bedroom AC to 22 degrees"
+- "Alexa, make the bedroom AC warmer / cooler"
+- "Alexa, set the bedroom AC to heat / cool / auto"
+- "Alexa, what's the temperature of the bedroom AC"
+- "Alexa, turn off all ACs" (virtual `All ACs` group endpoint)
+
+This is a **personal, single-user** Smart Home skill: you deploy it to your own
+AWS account and create the Alexa skill under your own Amazon Developer account.
+It is never published to the Alexa skill store.
+
+It is built on the maintained
+[`electrasmart`](https://pypi.org/project/electrasmart/) PyPI library, which
+already implements the Electra cloud API and a clean SMS-OTP token flow — so
+there is **no reverse-engineering, no Android emulator, no mitmproxy**. Getting
 a token is just "enter your phone number, type the 4-digit SMS code".
 
 See `SPEC.md` for the full architecture (API envelope, handler contract, Alexa
 interface mapping).
+
+**Cost:** everything used here (Lambda, SSM standard parameters, CloudWatch
+logs) fits comfortably in the AWS free tier for personal voice-command volumes.
 
 ## Architecture
 
@@ -41,26 +54,6 @@ interface mapping).
                                                          Your AC unit(s)
 ```
 
-## Deployment status
-
-The skill is **live and in use**. The stack **`electra-alexa-skill`** is
-**DEPLOYED** to **us-east-1** (AWS account `<AWS_ACCOUNT_ID>`).
-
-- **Lambda ARN** (the Alexa skill **Default endpoint**):
-  `arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:electra-alexa-skill-ElectraAlexaFunction`
-- **Alexa skill** created (Smart Home, en-US) and **account-linked** via Login
-  with Amazon; the Lambda invoke permission is scoped to the skill id.
-- **SSM state:** `imei` + `token` set (SecureString); `devices` holds the four
-  real units (`Study AC`, `Kids Room AC`, `Living Room AC`, `Bedroom AC`).
-- **Verified end-to-end:** real voice commands work; Discovery returns the four
-  ACs plus the `All ACs` group.
-
-To redeploy after code changes:
-
-```bash
-cd infra && sam build && sam deploy --parameter-overrides AlexaSkillId=<your-skill-id>
-```
-
 ## What runs where
 
 | Component | Location | Purpose |
@@ -74,31 +67,33 @@ cd infra && sam build && sam deploy --parameter-overrides AlexaSkillId=<your-ski
 
 ## Prerequisites
 
-- **AWS account** with credentials already configured locally (`aws sts
-  get-caller-identity` works). Deploys go to **us-east-1**.
+- An **Electra Smart account** — the Electra app works on your phone and your
+  AC units appear in it.
+- An **AWS account** with credentials configured locally
+  (`aws sts get-caller-identity` works). The default config deploys to
+  **us-east-1** (required for English (US) Alexa skills; use eu-west-1 /
+  us-west-2 for other locales and adjust `infra/samconfig.toml`).
 - **AWS SAM CLI** and **Python 3.11** installed (`sam --version`).
-- **Amazon Developer account** (for the Alexa skill + Login with Amazon).
+- A free **Amazon Developer account** (for the Alexa skill + Login with
+  Amazon) — sign up at <https://developer.amazon.com>, using the **same Amazon
+  account your Alexa devices are registered to**.
 - The **phone number registered to the Electra app** (to receive the SMS OTP).
 - [`uv`](https://docs.astral.sh/uv/) for running the token script.
 
-> Throughout this repo, `<AWS_ACCOUNT_ID>` is a placeholder — substitute your own
-> account id (`aws sts get-caller-identity --query Account --output text`) in
-> `alexa-skill/skill.json`'s endpoint ARN before creating the skill.
-
-## Step by step
+## Deploying your own skill, step by step
 
 ### (a) Deploy the Lambda + IAM role + SSM devices param
 
 ```bash
-cd infra
+git clone https://github.com/assafneudorfer/electra-alexa-skill.git
+cd electra-alexa-skill/infra
 sam build
 sam deploy            # non-interactive; uses samconfig.toml defaults
 ```
 
 `samconfig.toml` pins stack `electra-alexa-skill`, region `us-east-1`,
 `CAPABILITY_IAM`, `resolve_s3`. Copy the **`FunctionArn`** output — you paste it
-into the Alexa skill later. The stack is **already deployed** (see
-[Deployment status](#deployment-status)); these steps remain valid for redeploys.
+into the Alexa skill in step (d).
 
 > The build uses SAM's **standard Python builder**: `CodeUri: ../src`, so SAM's
 > python3.11 PythonPipBuilder installs the deps from `src/requirements.txt`
@@ -115,12 +110,13 @@ uv run scripts/get_token.py <your-phone-number> --save-ssm
 
 This runs the OTP flow: it sends a `SEND_OTP`, you type the 4-digit SMS code, and
 it prints (and with `--save-ssm`, writes) the `imei` and `token` to SSM as
-SecureString parameters `/electra-alexa/imei` and `/electra-alexa/token`.
+SecureString parameters `/electra-alexa/imei` and `/electra-alexa/token`. It then
+offers to save a starter device map (your AC names) to `/electra-alexa/devices`.
 
 > These SecureString params are **not** created by CloudFormation on purpose —
 > secrets should not live in template/state. The token script pushes them.
 
-### (c) Push / verify the SSM params
+### (c) Verify the SSM params
 
 ```bash
 aws ssm get-parameter --name /electra-alexa/imei  --with-decryption --region us-east-1 --query 'Parameter.Value' --output text
@@ -129,7 +125,8 @@ aws ssm get-parameter --name /electra-alexa/devices --region us-east-1 --query '
 ```
 
 `devices` starts as `{}` (created by the stack). Leave it `{}` to auto-discover
-live, or populate it, e.g.:
+your units live from the Electra cloud, or populate it to control friendly
+names and temperature ranges, e.g.:
 
 ```bash
 aws ssm put-parameter --name /electra-alexa/devices --type String --overwrite \
@@ -137,17 +134,33 @@ aws ssm put-parameter --name /electra-alexa/devices --type String --overwrite \
   --value '{"123456":{"name":"Bedroom AC","min_temp":16,"max_temp":30}}'
 ```
 
+The keys are Electra `ac_id`s — `scripts/get_token.py` prints them, or run a
+live check:
+
+```bash
+uv run python -c "from electra_alexa.config import load_credentials; from electra_alexa.electra import ElectraController; i,t=load_credentials(); print(ElectraController(i,t).list_devices())"
+```
+
 ### (d) Create the Alexa skill + account linking
 
-Follow **`alexa-skill/README.md`** (create the Smart Home skill, set the Lambda
-ARN as the default endpoint) and **`alexa-skill/account-linking.md`** (Login with
-Amazon setup). Optionally set the `AlexaSkillId` stack parameter and redeploy to
-scope the Lambda invoke permission to your skill.
+Follow **`alexa-skill/README.md`**: create a **Smart Home** skill in the
+Amazon Developer Console, and set the `FunctionArn` from step (a) as the
+**Default endpoint**. Then follow **`alexa-skill/account-linking.md`** to set up
+account linking with **Login with Amazon** (required by Alexa even for a
+personal skill; the Lambda ignores the linked identity).
+
+Once you have the skill id (`amzn1.ask.skill.xxxx`), lock the Lambda's invoke
+permission to it:
+
+```bash
+cd infra && sam deploy --parameter-overrides AlexaSkillId=<your-skill-id>
+```
 
 ### (e) Discover and use
 
-In the Alexa app or by voice: "Alexa, discover devices". Then, for any AC
-(`Study AC`, `Kids Room AC`, `Living Room AC`, `Bedroom AC`):
+In the Alexa app, enable the skill (More → Skills & Games → Your Skills → Dev),
+**Link Account**, then say "Alexa, discover devices". Your ACs appear with the
+names from the `devices` map (or their Electra app names). Then:
 
 - **Power:** "Alexa, turn on/off the bedroom AC"
 - **Set temperature:** "Alexa, set the bedroom AC to 22 degrees"
@@ -168,6 +181,19 @@ the SSM `devices` map, or a live `get_devices()` when the map is empty).
 > Capabilities exposed today: Power, Thermostat (setpoint + HEAT/COOL/AUTO),
 > current-temperature sensor, and the `All ACs` group. Fan speed and FAN/DRY
 > modes are not exposed yet (see `SPEC.md`).
+
+## Redeploying after code changes
+
+```bash
+cd infra && sam build && sam deploy --parameter-overrides AlexaSkillId=<your-skill-id>
+```
+
+## Development
+
+```bash
+uv sync          # install dev deps
+uv run pytest    # unit tests — no AWS, no network (electrasmart and SSM mocked)
+```
 
 ## CodeUri / build approach (decision)
 
@@ -191,9 +217,6 @@ longer resolved.
 
 ## Security
 
-- **Keep this repository PRIVATE.** It contains your AWS account id, Lambda ARN,
-  Alexa skill id and LWA client id. These are identifiers (not secrets), but
-  there is no reason to publish them.
 - Electra `token`/`imei` live **only** in SSM SecureString (KMS-encrypted). They
   are never committed to git and never placed in the CloudFormation template.
 - The **LWA client secret** lives only in `alexa-skill/account-linking.json`,
@@ -202,8 +225,12 @@ longer resolved.
   `account-linking.json` and fill in your client id/secret locally.
 - The Lambda role is least-privilege: SSM get/put scoped to
   `parameter/electra-alexa/*` and `kms:Decrypt` restricted to the SSM service.
-- Git-ignored so they never reach the repo: `.venv/`, `.aws-sam/`, `*.token`,
-  `alexa-skill/account-linking.json`, `.skill_id`, `.claude_session`.
+- Set the `AlexaSkillId` stack parameter (step d) so only **your** skill can
+  invoke the Lambda.
+- If you fork this repo, don't commit your AWS account id, Lambda ARN, skill id
+  or LWA client id. They are identifiers rather than secrets, but there is no
+  reason to publish them. Git-ignored so they never reach the repo: `.venv/`,
+  `.aws-sam/`, `*.token`, `alexa-skill/account-linking.json`, `.skill_id`.
 
 ## Troubleshooting
 
@@ -213,7 +240,8 @@ longer resolved.
   Re-run discovery after fixing SSM. Check CloudWatch logs for the function.
 - **`ENDPOINT_UNREACHABLE`.** The Lambda could not reach `app.ecpiot.co.il` or the
   Electra call failed. Usually a bad/expired token or a transient cloud error.
-  Verify the token, then retry. Inspect CloudWatch logs (`/aws/lambda/electra-alexa-skill-ElectraAlexaFunction`).
+  Verify the token, then retry. Inspect CloudWatch logs
+  (`/aws/lambda/electra-alexa-skill-ElectraAlexaFunction`).
 - **Token expired / auth errors.** Re-run `uv run scripts/get_token.py <phone>
   --save-ssm` to mint and store a fresh token.
 - **Alexa can't invoke the Lambda.** Ensure the Alexa Smart Home trigger permission
@@ -234,5 +262,8 @@ src/requirements.txt  runtime deps bundled into the Lambda (electrasmart)
 scripts/        get_token.py (OTP bootstrap), create_skill.sh (ASK CLI skill creation)
 tests/          unit tests
 SPEC.md         architecture spec (authoritative)
-HANDOFF.md      Hebrew setup/handoff notes
 ```
+
+## License
+
+MIT — see `LICENSE`. Not affiliated with Electra Consumer Products or Amazon.

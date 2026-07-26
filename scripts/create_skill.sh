@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Create the Electra Smart Home skill via ASK CLI (SMAPI).
-# Prereq: you have run `/usr/local/bin/ask configure` once (browser login to your
-# Amazon Developer account). This script uses the full path to ASK CLI because
-# `ask` is shell-aliased to web_search on this machine.
+# Prereq: you have run `ask configure` once (browser login to your Amazon
+# Developer account). Override the CLI path with ASK_CLI if `ask` is not on
+# your PATH (or is shadowed by an alias).
 set -euo pipefail
 
-ASK="/usr/local/bin/ask"
+ASK="${ASK_CLI:-ask}"
 PROFILE="${ASK_PROFILE:-default}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST="$ROOT/alexa-skill/skill.json"
