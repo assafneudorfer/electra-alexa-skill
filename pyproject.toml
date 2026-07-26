@@ -1,7 +1,7 @@
 [project]
 name = "electra-alexa-skill"
 version = "0.1.0"
-description = "Add your description here"
+description = "Personal Alexa Smart Home skill for Electra Smart air conditioners (AWS Lambda + electrasmart)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
