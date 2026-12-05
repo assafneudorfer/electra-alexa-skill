@@ -23,3 +23,6 @@ alexa-skill/account-linking.json
 .pytest_cache/
 .smoke*/
 .DS_Store
+
+# Local deployment notes (account-specific, repo is public)
+DEPLOYMENT.local.md
