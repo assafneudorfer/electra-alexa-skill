@@ -78,7 +78,9 @@ def get_controller() -> ElectraController:
         imei, token = config.load_credentials()
         if not imei or not token:
             raise ElectraError("Electra credentials are not configured in SSM")
-        _CONTROLLER = ElectraController(imei, token)
+        _CONTROLLER = ElectraController(
+            imei, token, mode_memory=config.SsmModeMemory()
+        )
     return _CONTROLLER
 
 

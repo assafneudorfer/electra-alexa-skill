@@ -166,16 +166,24 @@ In the Alexa app, enable the skill (More → Skills & Games → Your Skills → 
 **Link Account**, then say "Alexa, discover devices". Your ACs appear with the
 names from the `devices` map (or their Electra app names). Then:
 
-- **Power:** "Alexa, turn on/off the bedroom AC"
+- **Power:** "Alexa, turn on/off the bedroom AC" (turning on resumes the AC's
+  last mode, setpoint and fan speed; see below)
 - **Set temperature:** "Alexa, set the bedroom AC to 22 degrees"
 - **Adjust temperature:** "Alexa, make the bedroom AC warmer / cooler"
 - **Mode:** "Alexa, set the bedroom AC to heat / cool / auto"
 - **Read temperature:** "Alexa, what's the temperature of the bedroom AC"
 
+**Power-on resumes the last mode.** Models with an on/off flag keep their mode
+in the Electra cloud while off, so it is reused directly. On models without one,
+turning off erases the mode, so the skill saves it when it turns the AC off (or
+changes its mode) in the SSM parameter `/electra-alexa/last-mode/<ac_id>`. If no
+mode is known (e.g. the AC was only ever switched off with the remote), it
+falls back to COOL.
+
 **Turn off (or on) every AC at once** via the virtual `All ACs` endpoint:
 
 - "Alexa, turn off all ACs"  → turns off all units
-- "Alexa, turn on all ACs"   → turns all on (default COOL mode)
+- "Alexa, turn on all ACs"   → turns all on, each in its last mode
 
 The `All ACs` endpoint is synthetic (`endpointId = ALL_ACS`, power-only). Its
 discovery/power/report handling lives in `src/electra_alexa/handler.py`

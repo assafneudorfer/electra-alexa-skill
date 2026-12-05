@@ -27,12 +27,27 @@ class FakeStatus:
         fan_speed: str = "AUTO",
         spt: int | None = 24,
         current_temp: int | None = 26,
+        raw_oper: dict[str, Any] | None = None,
     ) -> None:
         self.is_on = is_on
         self.ac_mode = ac_mode
         self.fan_speed = fan_speed
         self.spt = spt
         self.current_temp = current_temp
+        # Raw cloud ``OPER`` dict. When omitted it is derived like a model
+        # *without* an on/off flag: AC_MODE is "STBY" while the AC is off.
+        self.raw_oper = raw_oper
+
+    @property
+    def raw(self) -> dict[str, Any]:
+        oper = self.raw_oper
+        if oper is None:
+            oper = {
+                "AC_MODE": self.ac_mode if self.is_on else "STBY",
+                "SPT": self.spt,
+                "FANSPD": self.fan_speed,
+            }
+        return {"OPER": {"OPER": oper}}
 
 
 class FakeAC:
@@ -114,6 +129,7 @@ class FakeSSM:
     def __init__(self, params: dict[str, str] | None = None) -> None:
         self.params: dict[str, str] = dict(params or {})
         self.exceptions = _FakeSSMExceptions()
+        self.put_count = 0
 
     def get_parameter(self, Name: str, WithDecryption: bool = False):  # noqa: N803
         if Name not in self.params:
@@ -124,6 +140,7 @@ class FakeSSM:
         self, Name: str, Value: str, Type: str = "String", Overwrite: bool = False
     ):
         self.params[Name] = Value
+        self.put_count += 1
         return {"Version": 1}
 
 

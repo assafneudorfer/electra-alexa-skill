@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from electra_alexa.electra import ElectraController, ElectraError
+from electra_alexa.electra import (
+    ElectraController,
+    ElectraError,
+    InMemoryModeMemory,
+)
 
 from conftest import FakeACFactory, FakeStatus
 
@@ -128,3 +132,97 @@ def test_list_devices_error_wrapped():
 
     with pytest.raises(ElectraError):
         controller.list_devices()
+
+
+# --- Power-on resumes the last mode -----------------------------------------
+
+
+def _modify_calls(factory: FakeACFactory) -> list[dict]:
+    return [kw for ac in factory.created for name, kw in ac.calls if name == "modify_oper"]
+
+
+def test_turn_on_without_flag_and_no_memory_defaults_to_cool():
+    factory = FakeACFactory(status=FakeStatus(is_on=False, ac_mode="STBY"))
+    controller = make_controller(factory)
+
+    controller.turn_on("123456")
+
+    assert _modify_calls(factory) == [{"ac_mode": "COOL"}]
+
+
+def test_turn_on_with_on_off_flag_resumes_device_mode():
+    # Models with TURN_ON_OFF keep AC_MODE in the cloud while off.
+    status = FakeStatus(
+        is_on=False,
+        ac_mode="STBY",
+        raw_oper={"TURN_ON_OFF": "OFF", "AC_MODE": "HEAT", "SPT": 27},
+    )
+    factory = FakeACFactory(status=status)
+    controller = make_controller(factory)
+
+    controller.turn_on("123456")
+
+    assert _modify_calls(factory) == [{"ac_mode": "HEAT"}]
+
+
+def test_turn_on_without_flag_resumes_mode_remembered_at_turn_off():
+    status = FakeStatus(is_on=True, ac_mode="HEAT")
+    factory = FakeACFactory(status=status)
+    controller = make_controller(factory)
+
+    controller.turn_off("123456")
+    # The cloud now reports standby: the previous mode is gone from the device.
+    status.is_on, status.ac_mode = False, "STBY"
+    controller.turn_on("123456")
+
+    assert _modify_calls(factory) == [{"ac_mode": "HEAT"}]
+
+
+def test_turn_on_keeps_current_mode_when_already_on():
+    factory = FakeACFactory(status=FakeStatus(is_on=True, ac_mode="DRY"))
+    controller = make_controller(factory)
+
+    controller.turn_on("123456")
+
+    assert _modify_calls(factory) == [{"ac_mode": "DRY"}]
+
+
+def test_turn_off_when_already_off_keeps_remembered_mode():
+    memory = InMemoryModeMemory()
+    memory.set("123456", "HEAT")
+    factory = FakeACFactory(status=FakeStatus(is_on=False, ac_mode="STBY"))
+    controller = ElectraController("i", "t", factory.as_factory(), memory)
+
+    controller.turn_off("123456")
+
+    assert memory.get("123456") == "HEAT"
+
+
+def test_set_mode_is_remembered_for_next_turn_on():
+    memory = InMemoryModeMemory()
+    factory = FakeACFactory()
+    controller = ElectraController("i", "t", factory.as_factory(), memory)
+
+    controller.set_mode("123456", "FAN")
+
+    assert memory.get("123456") == "FAN"
+
+
+def test_mode_memory_failures_do_not_break_power_commands():
+    class BrokenMemory:
+        def get(self, ac_id):
+            raise RuntimeError("ssm down")
+
+        def set(self, ac_id, mode):
+            raise RuntimeError("ssm down")
+
+    status = FakeStatus(is_on=True, ac_mode="HEAT")
+    factory = FakeACFactory(status=status)
+    controller = ElectraController("i", "t", factory.as_factory(), BrokenMemory())
+
+    controller.turn_off("123456")
+    status.is_on, status.ac_mode = False, "STBY"
+    controller.turn_on("123456")
+
+    assert ("turn_off", {}) in factory.created[0].calls
+    assert _modify_calls(factory) == [{"ac_mode": "COOL"}]

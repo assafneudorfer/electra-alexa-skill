@@ -29,6 +29,16 @@ def install_controller(status: FakeStatus | None = None) -> FakeACFactory:
     return factory
 
 
+def test_get_controller_uses_ssm_mode_memory(monkeypatch):
+    monkeypatch.setattr(
+        handler.config, "load_credentials", lambda ssm=None: ("imei", "token")
+    )
+
+    controller = handler.get_controller()
+
+    assert isinstance(controller._mode_memory, handler.config.SsmModeMemory)
+
+
 # --- Discovery --------------------------------------------------------------
 
 
@@ -98,6 +108,20 @@ def test_turn_on_produces_valid_response_and_calls_controller(turn_on_directive)
 
     props = {p["name"]: p["value"] for p in resp["context"]["properties"]}
     assert props["powerState"] == "ON"
+
+
+def test_turn_on_resumes_last_mode_instead_of_cool(turn_on_directive):
+    status = FakeStatus(
+        is_on=False,
+        ac_mode="STBY",
+        raw_oper={"TURN_ON_OFF": "OFF", "AC_MODE": "HEAT", "SPT": 27},
+    )
+    factory = install_controller(status)
+
+    handler.lambda_handler(turn_on_directive, None)
+
+    modify = [kw for ac in factory.created for c, kw in ac.calls if c == "modify_oper"]
+    assert modify == [{"ac_mode": "HEAT"}]
 
 
 def test_turn_off_calls_turn_off(turn_off_directive):

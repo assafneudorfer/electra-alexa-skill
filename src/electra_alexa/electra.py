@@ -11,14 +11,53 @@ a factory so unit tests can supply fakes without any network access.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Protocol
 
 import electrasmart.client as electra_client
+
+logger = logging.getLogger(__name__)
+
+# Electra operating modes that can be restored on power-on ("STBY" is off).
+RESTORABLE_MODES = frozenset({"COOL", "HEAT", "AUTO", "FAN", "DRY"})
+# Used only when neither the device nor the mode memory knows a previous mode.
+DEFAULT_ON_MODE = "COOL"
 
 
 class ElectraError(Exception):
     """Raised for any failure talking to the Electra cloud service."""
+
+
+class ModeMemory(Protocol):
+    """Remembers each AC's last operating mode across power cycles.
+
+    Needed for models without an on/off flag: turning those off overwrites
+    ``AC_MODE`` with ``STBY`` in the cloud, so the previous mode is lost.
+    """
+
+    def get(self, ac_id: str) -> Optional[str]: ...
+
+    def set(self, ac_id: str, mode: str) -> None: ...
+
+
+class InMemoryModeMemory:
+    """Process-local :class:`ModeMemory` (the default; used by tests)."""
+
+    def __init__(self) -> None:
+        self._modes: dict[str, str] = {}
+
+    def get(self, ac_id: str) -> Optional[str]:
+        return self._modes.get(str(ac_id))
+
+    def set(self, ac_id: str, mode: str) -> None:
+        self._modes[str(ac_id)] = mode
+
+
+def _oper(ac: Any) -> dict[str, Any]:
+    """Return the raw ``OPER`` dict from an AC's last fetched status."""
+    raw = getattr(ac.status, "raw", None) or {}
+    return (raw.get("OPER") or {}).get("OPER") or {}
 
 
 @dataclass
@@ -40,10 +79,12 @@ class ElectraController:
         imei: str,
         token: str,
         factory: Optional[ElectraFactory] = None,
+        mode_memory: Optional[ModeMemory] = None,
     ) -> None:
         self.imei = imei
         self.token = token
         self._factory = factory or ElectraFactory()
+        self._mode_memory: ModeMemory = mode_memory or InMemoryModeMemory()
 
     # -- helpers ---------------------------------------------------------
 
@@ -59,6 +100,35 @@ class ElectraController:
             raise ElectraError(
                 f"Failed to connect to Electra device {ac_id}: {exc}"
             ) from exc
+
+    def _remember_mode(self, ac_id: str, mode: Optional[str]) -> None:
+        """Best-effort: record ``mode`` as the AC's last mode. Never raises."""
+        if mode not in RESTORABLE_MODES:
+            return
+        try:
+            self._mode_memory.set(str(ac_id), mode)
+        except Exception:  # noqa: BLE001 - memory must not break the command
+            logger.warning("Could not remember mode for AC %s", ac_id, exc_info=True)
+
+    def _mode_to_restore(self, ac_id: str, ac: Any) -> str:
+        """Pick the mode to power on in, given ``ac``'s freshly fetched status.
+
+        The device's own ``AC_MODE`` wins when it is a real mode: models with an
+        on/off flag keep it while off, and any model keeps it while on. Otherwise
+        (an off model without the flag reports ``STBY``) fall back to the mode
+        memory, then to :data:`DEFAULT_ON_MODE`.
+        """
+        device_mode = _oper(ac).get("AC_MODE")
+        if device_mode in RESTORABLE_MODES:
+            return device_mode
+        try:
+            remembered = self._mode_memory.get(str(ac_id))
+        except Exception:  # noqa: BLE001 - memory must not break the command
+            logger.warning("Could not recall mode for AC %s", ac_id, exc_info=True)
+            remembered = None
+        if remembered in RESTORABLE_MODES:
+            return remembered
+        return DEFAULT_ON_MODE
 
     # -- read ------------------------------------------------------------
 
@@ -95,23 +165,37 @@ class ElectraController:
 
     # -- write -----------------------------------------------------------
 
-    def turn_on(self, ac_id: str, mode: str = "COOL") -> None:
+    def turn_on(self, ac_id: str, mode: Optional[str] = None) -> None:
+        """Power the AC on.
+
+        With no ``mode``, resume the last mode the AC was in (see
+        :meth:`_mode_to_restore`). Setpoint and fan speed are untouched:
+        ``modify_oper`` resends the device's current settings.
+        """
         ac = self._make_ac(ac_id)
         try:
+            if mode is None:
+                ac.update_status()
+                mode = self._mode_to_restore(ac_id, ac)
             ac.modify_oper(ac_mode=mode)
         except Exception as exc:  # noqa: BLE001
             raise ElectraError(
                 f"Failed to turn on Electra device {ac_id}: {exc}"
             ) from exc
+        self._remember_mode(ac_id, mode)
 
     def turn_off(self, ac_id: str) -> None:
+        """Power the AC off, remembering the mode it was running in."""
         ac = self._make_ac(ac_id)
         try:
+            ac.update_status()
+            running_mode = ac.status.ac_mode  # "STBY" if already off
             ac.turn_off()
         except Exception as exc:  # noqa: BLE001
             raise ElectraError(
                 f"Failed to turn off Electra device {ac_id}: {exc}"
             ) from exc
+        self._remember_mode(ac_id, running_mode)
 
     def set_temperature(self, ac_id: str, celsius: int) -> None:
         ac = self._make_ac(ac_id)
@@ -130,6 +214,7 @@ class ElectraController:
             raise ElectraError(
                 f"Failed to set mode on Electra device {ac_id}: {exc}"
             ) from exc
+        self._remember_mode(ac_id, electra_mode)
 
     def set_fan(self, ac_id: str, fan_speed: str) -> None:
         ac = self._make_ac(ac_id)

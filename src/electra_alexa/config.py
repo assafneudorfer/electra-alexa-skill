@@ -5,6 +5,8 @@ All parameters live under the ``/electra-alexa/`` prefix:
 - ``/electra-alexa/imei``    (SecureString) - Electra device id
 - ``/electra-alexa/token``   (SecureString) - Electra long-lived token
 - ``/electra-alexa/devices`` (String, JSON) - map of ac_id -> metadata
+- ``/electra-alexa/last-mode/<ac_id>`` (String) - last operating mode, written
+  at runtime so power-on can resume it (see :class:`SsmModeMemory`)
 
 Every function accepts an injectable ``ssm`` client so the module can be unit
 tested against an in-memory / moto double without touching real AWS.
@@ -22,6 +24,7 @@ PARAM_PREFIX = "/electra-alexa"
 IMEI_PARAM = f"{PARAM_PREFIX}/imei"
 TOKEN_PARAM = f"{PARAM_PREFIX}/token"
 DEVICES_PARAM = f"{PARAM_PREFIX}/devices"
+LAST_MODE_PARAM_PREFIX = f"{PARAM_PREFIX}/last-mode"
 
 
 def _client(ssm: Optional[Any]) -> Any:
@@ -82,3 +85,49 @@ def save_device_map(device_map: dict[str, Any], ssm: Optional[Any] = None) -> No
         Type="String",
         Overwrite=True,
     )
+
+
+def _last_mode_param(ac_id: str) -> str:
+    return f"{LAST_MODE_PARAM_PREFIX}/{ac_id}"
+
+
+def load_last_mode(ac_id: str, ssm: Optional[Any] = None) -> Optional[str]:
+    """Return the AC's remembered operating mode, or ``None`` if unknown."""
+    return _get_parameter(_client(ssm), _last_mode_param(ac_id), decrypt=False)
+
+
+def save_last_mode(ac_id: str, mode: str, ssm: Optional[Any] = None) -> None:
+    """Persist the AC's last operating mode (overwriting)."""
+    _client(ssm).put_parameter(
+        Name=_last_mode_param(ac_id), Value=mode, Type="String", Overwrite=True
+    )
+
+
+class SsmModeMemory:
+    """SSM-backed mode memory (satisfies ``electra.ModeMemory``).
+
+    Values are cached per warm Lambda container, so repeated power cycles in the
+    same mode cost no extra SSM writes.
+    """
+
+    def __init__(self, ssm: Optional[Any] = None) -> None:
+        self._ssm = ssm
+        self._cache: dict[str, Optional[str]] = {}
+
+    def _client(self) -> Any:
+        if self._ssm is None:
+            self._ssm = _client(None)
+        return self._ssm
+
+    def get(self, ac_id: str) -> Optional[str]:
+        ac_id = str(ac_id)
+        if ac_id not in self._cache:
+            self._cache[ac_id] = load_last_mode(ac_id, self._client())
+        return self._cache[ac_id]
+
+    def set(self, ac_id: str, mode: str) -> None:
+        ac_id = str(ac_id)
+        if self._cache.get(ac_id) == mode:
+            return
+        save_last_mode(ac_id, mode, self._client())
+        self._cache[ac_id] = mode
